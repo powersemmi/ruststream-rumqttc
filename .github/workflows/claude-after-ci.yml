@@ -1,0 +1,44 @@
+name: After CI
+
+# What follows a CI run on the maintainer's pull request: when CI failed, Claude fixes it; when it
+# passed, Claude reviews the pull request and approves it when nothing is wrong. The approval is
+# the one the ruleset of `main` asks for. Either way the work runs in the workflow `Claude`.
+#
+# Dependabot's pull requests are swept from the core repository.
+
+on:
+  # zizmor: ignore[dangerous-triggers] the job checks out and runs nothing from the pull request
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions: {}
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+  PR: ${{ github.event.workflow_run.pull_requests[0].number }}
+  SHA: ${{ github.event.workflow_run.head_sha }}
+  TASK: ${{ github.event.workflow_run.conclusion == 'failure' && 'fix' || 'review' }}
+  # An open, ready pull request of the maintainer that still stands at the commit CI ran on.
+  READY: >-
+    .state == "OPEN" and (.isDraft | not) and .author.login == "powersemmi"
+    and .headRefOid == env.SHA
+
+jobs:
+  claude:
+    name: Start Claude
+    if: >-
+      github.event.workflow_run.event == 'pull_request'
+      && contains(fromJSON('["success", "failure"]'), github.event.workflow_run.conclusion)
+      && github.event.workflow_run.pull_requests[0]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      pull-requests: read
+    steps:
+      - run: |
+          if [ "$(gh pr view "$PR" --json state,isDraft,author,headRefOid --jq "$READY")" = true ]; then
+            gh workflow run claude.yml -f pr="$PR" -f task="$TASK"
+          fi

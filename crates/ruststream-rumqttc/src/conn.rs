@@ -666,6 +666,7 @@ pub(crate) async fn run(mut conn: Conn) {
             }
             Ok(event) => {
                 if conn.handle(event) == Flow::Stop {
+                    until_closed(&mut conn.eventloop).await;
                     break;
                 }
                 continue;
@@ -704,6 +705,26 @@ pub(crate) async fn run(mut conn: Conn) {
     }
     conn.shared.exited.store(true, Ordering::Release);
     conn.shared.stopped.notify_waiters();
+}
+
+/// How long the task leaves the server to close the connection after the `DISCONNECT`.
+const SERVER_CLOSE: Duration = Duration::from_secs(1);
+
+/// Reads until the server closes the connection, as it does once it has read the `DISCONNECT`.
+///
+/// Closing first, with an acknowledgement from the server still unread, resets the connection. A
+/// server that meets the reset before it reads the `DISCONNECT` publishes the last will and loses
+/// what was queued ahead of it.
+async fn until_closed(eventloop: &mut EventLoop) {
+    // The first error ends the loop, because a poll after it would dial again. What still arrives
+    // is not acknowledged, so a persistent session keeps it.
+    let closed = async { while eventloop.poll().await.is_ok() {} };
+    if tokio::time::timeout(SERVER_CLOSE, closed).await.is_err() {
+        tracing::debug!(
+            timeout = ?SERVER_CLOSE,
+            "the server left the connection open after the DISCONNECT; closing it"
+        );
+    }
 }
 
 /// The pause after the first failed dial at startup, doubled after each later one.

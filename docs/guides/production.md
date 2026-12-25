@@ -18,6 +18,7 @@ This guide configures the broker for one, from the deployment's environment.
 ```
 
 The deployment provides every setting in environment variables, and the certificates as files.
+An unset variable or an unreadable file stops the service with an error that names it.
 [`credentials`](api:ruststream_rumqttc::MqttBroker::credentials) sets the user name and the password of the `CONNECT` packet.
 A login inside the URL, such as `mqtt://user:p%40ss@host`, works too and is percent-decoded; `credentials` wins over it.
 They stay out of the generated AsyncAPI document, which reports only the host and port the service connects to.

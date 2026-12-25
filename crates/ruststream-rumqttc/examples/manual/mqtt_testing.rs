@@ -1,17 +1,22 @@
 //! The service of `examples/mqtt_testing.rs` without the macros: the handler is a named type, the descriptor is mounted with `map_source`, and `main` is written by hand. The tests are the same: the harness drives the app whatever form it is written in.
 //!
 //! ```text
-//! cargo run --example manual_mqtt_testing --features testing -- run
+//! cargo run --example manual_mqtt_testing --features testing,ruststream/logging -- run
 //! cargo test --example manual_mqtt_testing --features testing
 //! ```
 
 use std::process::ExitCode;
+
+use std::time::Duration;
 
 use ruststream::runtime::cli::run_main;
 use ruststream::schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use ruststream_rumqttc::prelude::*;
+
+/// How long a reading waits before its alert is tried again.
+const BACKOFF: Duration = Duration::from_secs(5);
 
 #[derive(Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[schemars(crate = "ruststream::schemars")]
@@ -65,7 +70,7 @@ where
         };
         if let Err(err) = outs.get(DefaultSlot).message(&alert).publish().await {
             tracing::warn!(subscription = "devices/+/telemetry", error = %err, "alert not published");
-            return Err(HandlerOutcome::retry());
+            return Err(HandlerOutcome::retry_after(BACKOFF));
         }
         Ok(())
     }

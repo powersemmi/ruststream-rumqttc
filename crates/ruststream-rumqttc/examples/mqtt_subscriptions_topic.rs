@@ -4,7 +4,7 @@
 //!
 //! ```text
 //! cargo test --example mqtt_subscriptions_topic --features testing
-//! cargo run --example mqtt_subscriptions_topic --features testing -- run
+//! cargo run --example mqtt_subscriptions_topic --features testing,ruststream/logging -- run
 //! ```
 
 use std::time::Duration;

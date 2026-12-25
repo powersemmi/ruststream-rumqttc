@@ -19,6 +19,7 @@ import TabItem from '@theme/TabItem';
 ```
 
 部署环境通过环境变量提供每一项设置，通过文件提供证书。
+变量未设置或文件无法读取时，服务会停止，错误信息指出是哪个变量或路径。
 [`credentials`](api:ruststream_rumqttc::MqttBroker::credentials) 设置 `CONNECT` 报文中的用户名和密码。
 URL 中的登录信息（例如 `mqtt://user:p%40ss@host`）同样有效，并按百分号编码解码；`credentials` 优先于它。
 它们不会进入生成的 AsyncAPI 文档，文档只报告服务连接的主机和端口。

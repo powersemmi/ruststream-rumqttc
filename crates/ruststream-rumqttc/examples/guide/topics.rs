@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! cargo test --example guide_topics --features testing
-//! cargo run --example guide_topics --features testing -- run
+//! cargo run --example guide_topics --features testing,ruststream/logging -- run
 //! ```
 
 use ruststream_rumqttc::prelude::*;

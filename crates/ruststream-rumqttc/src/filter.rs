@@ -265,13 +265,18 @@ impl FromName for MqttFilter {
 ///     temperature: f64,
 /// }
 ///
+/// /// The service's own store, which can be down for a while.
+/// async fn save(reading: &Reading) -> std::io::Result<()> {
+///     tracing::info!(reading.device, reading.temperature, "reading stored");
+///     Ok(())
+/// }
+///
 /// #[subscriber(MqttTopic::new("devices/dev42/telemetry").shared("workers"))]
 /// async fn store(reading: &Reading) -> HandlerOutcome {
-///     if reading.temperature.is_nan() {
-///         // A sensor glitch: ask for the reading again in five seconds.
+///     if let Err(err) = save(reading).await {
+///         tracing::warn!(reading.device, %err, "reading not stored");
 ///         return HandlerOutcome::retry_after(Duration::from_secs(5));
 ///     }
-///     tracing::info!(reading.device, reading.temperature, "reading stored");
 ///     HandlerOutcome::ack()
 /// }
 ///

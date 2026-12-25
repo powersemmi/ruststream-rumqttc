@@ -4,7 +4,7 @@
 //!
 //! ```text
 //! cargo run --example mqtt_asyncapi --features asyncapi -- asyncapi gen
-//! cargo test --example mqtt_asyncapi --features asyncapi
+//! cargo test --example mqtt_asyncapi --features asyncapi,testing
 //! ```
 
 // A plain build compiles the service; the tests that use it exist only in the test build.
@@ -58,6 +58,8 @@ async fn collect(
         };
         if let Err(err) = alerts.message(&alert).publish().await {
             tracing::warn!(subscription = "devices/+/telemetry", error = %err, "alert not published");
+            // The session is persistent, so the server keeps the unacknowledged reading and
+            // sends it again when the session resumes. On a clean start it would be lost.
             return HandlerOutcome::retry();
         }
     }
@@ -66,7 +68,8 @@ async fn collect(
 // --8<-- [end:operations]
 
 // --8<-- [start:replies]
-/// Answers on the topic the request names in its response topic, the `reply-to` header.
+/// Answers on the topic the request names in its response topic, the `reply-to` header, with the
+/// request's correlation data.
 #[derive(Clone, Copy)]
 struct ToResponseTopic;
 
@@ -79,8 +82,11 @@ impl<C, Options> PublishTransform<ForReply<C>, Options> for ToResponseTopic {
         _options: &mut Option<Options>,
         cx: &PublishContext<'_, C>,
     ) {
-        if let Some(topic) = cx.headers().get_str("reply-to") {
+        if let Some(topic) = cx.headers().reply_to() {
             out.set_name(topic.to_owned());
+        }
+        if let Some(id) = cx.headers().correlation_id() {
+            out.headers_mut().insert("correlation-id", id.to_owned());
         }
     }
 }
@@ -137,8 +143,16 @@ mod tests {
     use std::hash::{BuildHasher, Hasher, RandomState};
 
     use ruststream::asyncapi::build_spec;
+    #[cfg(feature = "testing")]
+    use ruststream::runtime::{Outgoing, Reads, SlotContext};
+    #[cfg(feature = "testing")]
+    use ruststream::testing::TestApp;
+    #[cfg(feature = "testing")]
+    use ruststream_rumqttc::prelude::*;
     use serde_json::{Value, json};
 
+    #[cfg(feature = "testing")]
+    use super::{Alerts, Telemetry, collect};
     use super::{broker, service};
 
     /// A secret made up at run time, so none is written into the source.
@@ -150,6 +164,87 @@ mod tests {
         Ok(serde_json::from_str(
             &build_spec(&service(broker(password))).to_json()?,
         )?)
+    }
+
+    #[cfg(feature = "testing")]
+    #[tokio::test]
+    async fn the_answer_carries_the_requests_correlation_data() -> Result<(), Box<dyn Error>> {
+        let tb = TestApp::start(service(broker(&made_up_secret()))).await?;
+        let mut request = HeaderMap::new();
+        request.insert("reply-to", "consoles/c1/responses");
+        request.insert("correlation-id", "q-17");
+
+        tb.broker::<MqttBroker>()
+            .message(&Telemetry {
+                device: "dev42".to_owned(),
+                temperature: 21.5,
+            })
+            .with_headers(request)
+            .to("devices/dev42/ping")
+            .publish()
+            .await?;
+
+        tb.broker::<MqttBroker>()
+            .published::<Value>("consoles/c1/responses")
+            .assert_called_once()
+            .with_header("correlation-id", "q-17");
+        tb.shutdown().await?;
+        Ok(())
+    }
+
+    /// Gives every alert a header MQTT cannot carry, so the publisher refuses the publish.
+    #[cfg(feature = "testing")]
+    #[derive(Clone, Copy)]
+    struct Unsendable;
+
+    #[cfg(feature = "testing")]
+    impl<Options> PublishTransform<ForSlot, Options> for Unsendable {
+        type Destination = Reads;
+
+        fn apply(
+            &self,
+            out: &mut Outgoing<'_>,
+            _options: &mut Option<Options>,
+            _cx: &SlotContext<'_>,
+        ) {
+            out.headers_mut().insert("x-raw", vec![0xff]);
+        }
+    }
+
+    #[cfg(feature = "testing")]
+    #[tokio::test]
+    async fn an_unpublished_alert_leaves_the_reading_with_the_server() -> Result<(), Box<dyn Error>>
+    {
+        let app = RustStream::new(AppInfo::new("telemetry", "1.0.0")).with_broker(
+            broker(&made_up_secret()),
+            |b| {
+                b.include(collect)
+                    .out(Alerts, Publish::default())
+                    .transform(Unsendable)
+                    .out_retry(Publish::default())
+                    .to("devices/retry/telemetry")
+            },
+        );
+        let tb = TestApp::start(app).await?;
+
+        tb.broker::<MqttBroker>()
+            .message(&Telemetry {
+                device: "dev42".to_owned(),
+                temperature: 31.5,
+            })
+            .to("devices/dev42/telemetry")
+            .publish()
+            .await?;
+
+        tb.broker::<MqttBroker>()
+            .subscriber("devices/+/telemetry")
+            .assert_called_once()
+            .settled(HandlerOutcome::retry());
+        tb.broker::<MqttBroker>()
+            .published::<Value>("devices/retry/telemetry")
+            .assert_not_called();
+        tb.shutdown().await?;
+        Ok(())
     }
 
     #[test]

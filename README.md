@@ -88,7 +88,7 @@ async fn handle(telemetry: &Telemetry, Out(alerts): Out<impl Publisher>) -> Hand
         device: telemetry.device.clone(),
     };
     if alerts.message(&alert).publish().await.is_err() {
-        return HandlerOutcome::retry();
+        return HandlerOutcome::retry_after(Duration::from_secs(5));
     }
     HandlerOutcome::ack()
 }

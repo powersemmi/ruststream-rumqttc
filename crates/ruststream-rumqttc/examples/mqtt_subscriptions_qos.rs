@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! cargo test --example mqtt_subscriptions_qos --features testing
-//! cargo run --example mqtt_subscriptions_qos --features testing -- run
+//! cargo run --example mqtt_subscriptions_qos --features testing,ruststream/logging -- run
 //! ```
 
 use ruststream_rumqttc::prelude::*;

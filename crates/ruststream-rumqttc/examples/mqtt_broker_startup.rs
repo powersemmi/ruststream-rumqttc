@@ -46,7 +46,16 @@ fn service(broker: MqttBroker) -> impl App<State = ()> {
 
 #[ruststream::app]
 fn app() -> impl App<State = ()> {
-    service(MqttBroker::new("mqtt://localhost:1883", "telemetry-svc"))
+    // If the connection is lost, the server publishes `online: false` in the announcement's
+    // place. The hook runs once per start, so the status stays `online: false` after the client
+    // reconnects. A clean stop discards the will, and the status stays `online: true`.
+    let broker = MqttBroker::new("mqtt://localhost:1883", "telemetry-svc").last_will(
+        "services/telemetry-svc/status",
+        br#"{"online":false}"#.to_vec(),
+        Qos::AtLeastOnce,
+        true,
+    );
+    service(broker)
 }
 // --8<-- [end:app]
 

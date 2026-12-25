@@ -35,6 +35,8 @@ const CORRELATION_ID: Str = Str::from_static("correlation-id");
 ///
 /// ```
 /// # mod demo {
+/// use std::time::Duration;
+///
 /// use ruststream_rumqttc::PARTITION_KEY_HEADER;
 /// use ruststream_rumqttc::prelude::*;
 /// use serde::{Deserialize, Serialize};
@@ -59,7 +61,7 @@ const CORRELATION_ID: Str = Str::from_static("correlation-id");
 ///     let mut headers = HeaderMap::new();
 ///     headers.insert(PARTITION_KEY_HEADER, order.tenant.clone());
 ///     if orders.message(order).with_headers(headers).publish().await.is_err() {
-///         return HandlerOutcome::retry();
+///         return HandlerOutcome::retry_after(Duration::from_secs(5));
 ///     }
 ///     HandlerOutcome::ack()
 /// }
@@ -71,6 +73,10 @@ const CORRELATION_ID: Str = Str::from_static("correlation-id");
 ///         |b| {
 ///             b.include(place)
 ///                 .include(checkout)
+///                 // The key is the order's own field, so one order can be refused every time.
+///                 // The cap ends its retries, and whoever watches `dead/checkout` reads it.
+///                 .max_attempts(nonzero!(5u32))
+///                 .dead_letter("dead/checkout")
 ///                 .out(DefaultSlot, Publish::default())
 ///         },
 ///     )

@@ -42,6 +42,10 @@ Its topic is a name template: `{gateway}` becomes a setter, so `.to().gateway(..
 `forget` publishes an empty payload to the state topic of a gateway that is taken out of service.
 An empty retained message deletes the retained message of its topic, so the server stops handing that state to new subscribers.
 
+A gateway id becomes a level of the topic, so both handlers drop a message whose id cannot be one.
+`track` drops a state it could not publish, because the next heartbeat replaces it.
+`forget` retries its deletion after a delay, because nothing else would remove the state.
+
 ## Retained publishes
 
 <Tabs groupId="api">
@@ -90,7 +94,9 @@ A clean shutdown sends `DISCONNECT`, and the server discards the will.
 
 The other half is the `after_startup` hook in the app above.
 It runs once the broker is connected and publishes `online`, retained, to the same topic.
-So the status topic always holds the latest of the two, and a dashboard that subscribes reads it at once.
+A dashboard that subscribes reads the retained status at once.
+The hook runs once per start, so after a lost connection the topic holds `offline` even when the client has [reconnected](../components/broker/reconnect.md), until the service starts again.
+After a clean stop the topic still holds `online`, because the server discards the will and the service publishes nothing on its way out.
 
 ## Testing the state
 

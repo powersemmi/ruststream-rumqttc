@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! just brokers-up
-//! cargo run --example mqtt_service --features testing -- run
+//! cargo run --example mqtt_service --features testing,ruststream/logging -- run
 //! cargo test --example mqtt_service --features testing
 //! ```
 

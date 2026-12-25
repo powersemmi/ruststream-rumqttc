@@ -33,6 +33,9 @@ The dial and the server's refusals are for a [live test](../testing/live.md).
 
 Once its subscriptions are open, the service announces that it is online on its status topic.
 The announcement is retained, so a dashboard that subscribes later reads it.
+A [last will](./last-will.md) replaces it with `online: false` when the connection is lost.
+The hook runs once per start, so the topic holds `online: false` after the client [reconnects](./reconnect.md), until the service starts again.
+A clean stop discards the will, so the topic still holds `online: true` after it.
 
 <Tabs groupId="api">
 <TabItem value="macros" label="Macros">

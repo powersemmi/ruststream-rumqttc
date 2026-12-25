@@ -36,7 +36,8 @@ A state is bytes on the wire rather than an encoded model, so its type carries i
 </TabItem>
 </Tabs>
 
-The service announces its status retained at startup, and each device state through its slot:
+The service announces its status retained at startup, and each device state through its slot.
+A state that could not be published is dropped, because a late copy would overwrite a newer one and the next reading replaces it:
 
 <Tabs groupId="api">
 <TabItem value="macros" label="Macros">

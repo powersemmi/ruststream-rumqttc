@@ -20,7 +20,8 @@ async fn check(
         return HandlerOutcome::ack();
     }
     if alerts.message(&Alert { topic }).publish().await.is_err() {
-        return HandlerOutcome::retry();
+        // A retry copy arrives on the retry topic, and the alert would name that one.
+        return HandlerOutcome::drop();
     }
     HandlerOutcome::ack()
 }
@@ -32,6 +33,7 @@ fn app() -> impl App {
         |b| {
             b.include(check)
                 .out(DefaultSlot, Publish::default().qos(Qos::ExactlyOnce))
+                // A filter names no single topic, so the mount names where a retry copy would go.
                 .out_retry(Publish::default())
                 .to("devices/retry/telemetry")
         },

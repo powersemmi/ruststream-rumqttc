@@ -3,14 +3,19 @@
 //!
 //! ```text
 //! cargo test --example mqtt_subscriptions_lanes --features testing
-//! cargo run --example mqtt_subscriptions_lanes --features testing -- run
+//! cargo run --example mqtt_subscriptions_lanes --features testing,ruststream/logging -- run
 //! ```
 
 use serde::{Deserialize, Serialize};
 
+use std::time::Duration;
+
 // --8<-- [start:lanes]
 use ruststream_rumqttc::PARTITION_KEY_HEADER;
 use ruststream_rumqttc::prelude::*;
+
+/// How long an order waits before it is placed again.
+const BACKOFF: Duration = Duration::from_secs(5);
 
 /// Eight lanes: one tenant's orders never run at the same time, and different tenants run side
 /// by side.
@@ -36,7 +41,7 @@ async fn checkout(purchase: &Purchase, Out(orders): Out<impl Publisher>) -> Hand
         .await
         .is_err()
     {
-        return HandlerOutcome::retry();
+        return HandlerOutcome::retry_after(BACKOFF);
     }
     HandlerOutcome::ack()
 }
@@ -48,6 +53,10 @@ fn app() -> impl App {
         |b| {
             b.include(place)
                 .include(checkout)
+                // The key is the purchase's own field, so one purchase can be refused every time.
+                // The cap ends its retries, and an operator reads `checkout/dead`.
+                .max_attempts(nonzero!(5u32))
+                .dead_letter("checkout/dead")
                 .out(DefaultSlot, Publish::default())
         },
     )
@@ -78,7 +87,7 @@ mod tests {
     use ruststream_rumqttc::prelude::*;
     use serde::{Deserialize, Serialize};
 
-    use super::{Order, Purchase, app};
+    use super::{BACKOFF, Order, Purchase, app};
 
     /// An order on the topic whose lanes do real work.
     #[derive(Debug, PartialEq, Deserialize, Serialize, Outgoing)]
@@ -113,7 +122,7 @@ mod tests {
             .await
             .is_err()
         {
-            return HandlerOutcome::retry();
+            return HandlerOutcome::retry_after(BACKOFF);
         }
         HandlerOutcome::ack()
     }
@@ -151,6 +160,34 @@ mod tests {
             .assert_called_once()
             .with(&order)
             .settled(HandlerOutcome::ack());
+        tb.shutdown().await?;
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_order_whose_key_is_refused_every_time_is_dead_lettered()
+    -> Result<(), Box<dyn Error>> {
+        let tb = TestApp::start(app()).await?;
+        // A control character is not MQTT text, so no publish carries this partition key.
+        let purchase = Purchase {
+            id: 8,
+            tenant: "ac\u{1}me".to_owned(),
+        };
+        tb.broker::<MqttBroker>()
+            .message(&purchase)
+            .publish()
+            .await?;
+        for _ in 0..4 {
+            tb.advance(BACKOFF).await?;
+        }
+
+        tb.broker::<MqttBroker>()
+            .subscriber("checkout/completed")
+            .assert_called(5);
+        tb.broker::<MqttBroker>()
+            .published::<Purchase>("checkout/dead")
+            .assert_called_once()
+            .with(&purchase);
         tb.shutdown().await?;
         Ok(())
     }

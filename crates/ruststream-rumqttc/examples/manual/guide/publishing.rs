@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! cargo test --example manual_guide_publishing --features testing
-//! cargo run --example manual_guide_publishing --features testing -- run
+//! cargo run --example manual_guide_publishing --features testing,ruststream/logging -- run
 //! ```
 
 use std::process::ExitCode;

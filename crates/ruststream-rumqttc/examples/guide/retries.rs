@@ -4,7 +4,7 @@
 //!
 //! ```text
 //! cargo test --example guide_retries --features testing
-//! cargo run --example guide_retries --features testing -- run
+//! cargo run --example guide_retries --features testing,ruststream/logging -- run
 //! ```
 
 use std::time::Duration;

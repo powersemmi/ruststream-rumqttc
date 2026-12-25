@@ -2,8 +2,8 @@
 //! device.
 //!
 //! ```text
-//! docker compose up -d
-//! cargo run --example guide_getting_started --features testing -- run
+//! just brokers-up
+//! cargo run --example guide_getting_started --features testing,ruststream/logging -- run
 //! ```
 
 use ruststream_rumqttc::prelude::*;

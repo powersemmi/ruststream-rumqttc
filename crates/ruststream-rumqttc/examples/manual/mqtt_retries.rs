@@ -4,7 +4,7 @@
 //!
 //! ```text
 //! cargo test --example manual_mqtt_retries --features testing
-//! cargo run --example manual_mqtt_retries -- run
+//! cargo run --example manual_mqtt_retries --features testing,ruststream/logging -- run
 //! ```
 
 use std::future::{Future, ready};

@@ -282,7 +282,8 @@ impl Publisher for MqttPublisher {
 /// ) -> HandlerOutcome {
 ///     let state: &[u8] = if telemetry.temperature > 30.0 { b"hot" } else { b"ok" };
 ///     if states.message(&DeviceState(state.to_vec())).retain(true).publish().await.is_err() {
-///         return HandlerOutcome::retry();
+///         // A late copy would overwrite a newer state, and the next reading replaces this one.
+///         return HandlerOutcome::drop();
 ///     }
 ///     HandlerOutcome::ack()
 /// }
@@ -408,7 +409,8 @@ impl MqttPublishOptions {
 ///         .await
 ///         .is_err()
 ///     {
-///         return HandlerOutcome::retry();
+///         // A late copy would overwrite a newer state, and the next reading replaces this one.
+///         return HandlerOutcome::drop();
 ///     }
 ///     HandlerOutcome::ack()
 /// }
@@ -438,6 +440,7 @@ impl MqttPublishOptions {
 ///             // step is what one message changes.
 ///             .include(announce_state)
 ///             .out(States, Publish::default().qos(Qos::AtLeastOnce))
+///             // A filter names no single topic, so the mount names where a retry copy would go.
 ///             .out_retry(Publish::default())
 ///             .to("devices/retry/telemetry")
 ///         },

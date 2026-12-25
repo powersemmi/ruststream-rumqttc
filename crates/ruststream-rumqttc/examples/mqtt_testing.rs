@@ -3,13 +3,18 @@
 //! so the assertions read finished state.
 //!
 //! ```text
-//! cargo run --example mqtt_testing --features testing -- run
+//! cargo run --example mqtt_testing --features testing,ruststream/logging -- run
 //! cargo test --example mqtt_testing --features testing
 //! ```
+
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
 use ruststream_rumqttc::prelude::*;
+
+/// How long a reading waits before its alert is tried again.
+const BACKOFF: Duration = Duration::from_secs(5);
 
 #[derive(Debug, PartialEq, Deserialize, Serialize, Outgoing)]
 struct Telemetry {
@@ -32,7 +37,7 @@ async fn check(telemetry: &Telemetry, Out(alerts): Out<impl Publisher>) -> Handl
         device: telemetry.device.clone(),
     };
     if alerts.message(&alert).publish().await.is_err() {
-        return HandlerOutcome::retry();
+        return HandlerOutcome::retry_after(BACKOFF);
     }
     HandlerOutcome::ack()
 }

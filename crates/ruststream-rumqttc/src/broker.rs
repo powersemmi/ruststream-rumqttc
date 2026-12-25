@@ -1040,6 +1040,9 @@ impl ConnectedMqttBroker {
 mod tests {
     use std::hash::{BuildHasher, Hasher, RandomState};
 
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
     use super::*;
 
     fn broker(url: &str) -> MqttBroker {
@@ -1083,6 +1086,35 @@ mod tests {
             let (host, port) = broker.endpoint().expect("the url parses");
             assert_eq!((host.as_str(), port), expected, "parsing {url}");
         }
+    }
+
+    /// The server closes the connection after a `DISCONNECT`. A client that closes first, with a
+    /// packet from the server unread, resets the connection, and a server that meets the reset
+    /// before the `DISCONNECT` publishes the last will of a service that stopped cleanly.
+    #[tokio::test]
+    async fn shutdown_leaves_the_server_to_close_the_connection() {
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("the server binds");
+        let url = format!("mqtt://{}", listener.local_addr().expect("an address"));
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.expect("the client dials");
+            let mut packet = [0; 256];
+            let _ = socket.read(&mut packet).await.expect("the CONNECT");
+            socket
+                .write_all(&[0x20, 3, 0, 0, 0])
+                .await
+                .expect("the CONNACK");
+            let _ = socket.read(&mut packet).await.expect("the DISCONNECT");
+            assert_eq!(packet[0], 0xe0, "a DISCONNECT ends the session");
+            let next =
+                tokio::time::timeout(Duration::from_millis(200), socket.read(&mut packet)).await;
+            assert!(next.is_err(), "the client closed first: {next:?}");
+        });
+
+        let connected = broker(&url).connect().await.expect("the broker connects");
+        connected.shutdown().await.expect("the shutdown succeeds");
+        server.await.expect("the server saw a clean end");
     }
 
     /// TLS with nothing to verify the server against is a connection that can never succeed, so

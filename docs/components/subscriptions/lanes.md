@@ -27,6 +27,7 @@ The manual form writes the lanes as `.workers_by_key(n)` on the mount chain.
 
 The checkout keys each order by its tenant.
 Orders of one tenant run in order on one lane, and different tenants run side by side.
+A tenant name that an MQTT property cannot carry makes the publish fail every time, so the checkout's retries are [capped](../settlement/dead-letters.md) and the purchase ends on `checkout/dead`.
 
 <Tabs groupId="api">
 <TabItem value="macros" label="Macros">

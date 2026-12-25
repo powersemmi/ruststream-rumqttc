@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! cargo test --example manual_mqtt_subscriptions_qos --features testing
-//! cargo run --example manual_mqtt_subscriptions_qos --features testing -- run
+//! cargo run --example manual_mqtt_subscriptions_qos --features testing,ruststream/logging -- run
 //! ```
 
 use std::future::{Future, ready};

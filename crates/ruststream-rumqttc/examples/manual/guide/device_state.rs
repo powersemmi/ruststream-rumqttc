@@ -4,10 +4,12 @@
 //! ```text
 //! cargo test --example manual_guide_device_state --features testing
 //! MQTT_TEST_URL=mqtt://127.0.0.1:1883 cargo test --example manual_guide_device_state --features testing
-//! cargo run --example manual_guide_device_state --features testing -- run
+//! cargo run --example manual_guide_device_state --features testing,ruststream/logging -- run
 //! ```
 
 use std::process::ExitCode;
+
+use std::time::Duration;
 
 use ruststream::runtime::PublishError;
 use ruststream::runtime::cli::run_main;
@@ -46,6 +48,18 @@ struct GatewayState(Vec<u8>);
 #[publishes(GatewayState)]
 struct States;
 
+/// Whether `id` can stand as one level of a topic. Gateway ids are letters, digits, `-` and `_`,
+/// so no publish for one that passes is refused because of its name.
+fn is_gateway_id(id: &str) -> bool {
+    (1..=64).contains(&id.len())
+        && id
+            .chars()
+            .all(|c| c.is_alphanumeric() || c == '-' || c == '_')
+}
+
+/// How long a state waits before it is cleared again.
+const BACKOFF: Duration = Duration::from_secs(5);
+
 /// Turns each heartbeat into the gateway's state.
 struct Track;
 
@@ -59,6 +73,10 @@ where
         outs: &Outs<(Entry,)>,
         _ctx: &mut Context<'_>,
     ) -> Result<(), HandlerOutcome> {
+        if !is_gateway_id(&heartbeat.gateway) {
+            tracing::warn!(heartbeat.gateway, "not a gateway id");
+            return Err(HandlerOutcome::drop());
+        }
         let state = if heartbeat.battery_percent < 20 {
             "low-battery"
         } else {
@@ -72,8 +90,9 @@ where
             .publish()
             .await;
         if let Err(err) = announced {
+            // The next heartbeat replaces this state.
             tracing::warn!(heartbeat.gateway, %err, "state not announced");
-            return Err(HandlerOutcome::retry());
+            return Err(HandlerOutcome::drop());
         }
         Ok(())
     }
@@ -92,6 +111,10 @@ where
         outs: &Outs<(Entry,)>,
         _ctx: &mut Context<'_>,
     ) -> Result<(), HandlerOutcome> {
+        if !is_gateway_id(&gone.gateway) {
+            tracing::warn!(gone.gateway, "not a gateway id");
+            return Err(HandlerOutcome::drop());
+        }
         let cleared = outs
             .get(States)
             .message(&GatewayState(Vec::new()))
@@ -100,8 +123,9 @@ where
             .publish()
             .await;
         if let Err(err) = cleared {
+            // Nothing else removes this state, so the deletion is tried again.
             tracing::warn!(gone.gateway, %err, "state not cleared");
-            return Err(HandlerOutcome::retry());
+            return Err(HandlerOutcome::retry_after(BACKOFF));
         }
         Ok(())
     }
@@ -148,6 +172,7 @@ fn service(broker: MqttBroker) -> RustStream {
                 .build(),
         )
         .out(States, retained)
+        // A filter names no single topic, so the mount names where a retry copy would go.
         .out_retry(Publish::default())
         .to("gateways/retry/heartbeat")
         .include(subscriber("fleet/decommissioned", Forget).build())
@@ -167,7 +192,6 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use std::error::Error;
-    use std::time::Duration;
 
     use ruststream::testing::TestApp;
     use ruststream_rumqttc::prelude::*;
@@ -235,6 +259,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_id_that_is_no_topic_level_is_dropped() -> Result<(), Box<dyn Error + Send + Sync>> {
+        let tb = TestApp::start(app()).await?;
+
+        tb.broker::<MqttBroker>()
+            .message(&Decommissioned {
+                gateway: "gw/1".to_owned(),
+            })
+            .publish()
+            .await?;
+
+        tb.broker::<MqttBroker>()
+            .subscriber("fleet/decommissioned")
+            .assert_called_once()
+            .settled(HandlerOutcome::drop());
+        tb.broker::<MqttBroker>()
+            .published::<()>("gateways/gw/1/state")
+            .assert_not_called();
+        tb.shutdown().await?;
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn the_service_announces_it_is_online() -> Result<(), Box<dyn Error + Send + Sync>> {
         let tb = TestApp::start(app()).await?;
         tb.settle().await?;
@@ -293,7 +339,8 @@ mod tests {
 
         // The dashboard starts afterwards and receives both retained messages on subscribe.
         let board = TestApp::start_live(dashboard(&url)).await?;
-        board.advance(Duration::from_secs(1)).await?;
+        live::expect_received(&board, STATUS, 1).await?;
+        live::expect_received(&board, &state_topic(), 1).await?;
         board
             .broker::<MqttBroker>()
             .subscriber(STATUS)
@@ -309,7 +356,7 @@ mod tests {
         let crash_url = url.clone();
         let crash_id = id.clone();
         live::crash(move || service(broker(&crash_url, &crash_id)))?;
-        board.advance(Duration::from_secs(1)).await?;
+        live::expect_payload(&board, STATUS, b"offline").await?;
         let statuses = board
             .broker::<MqttBroker>()
             .subscriber(STATUS)

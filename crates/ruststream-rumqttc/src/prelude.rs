@@ -17,6 +17,8 @@
 //!
 //! ```
 //! # mod demo {
+//! use std::time::Duration;
+//!
 //! use ruststream_rumqttc::prelude::*;
 //! use serde::{Deserialize, Serialize};
 //!
@@ -39,7 +41,7 @@
 //!     }
 //!     let alert = Alert { device: telemetry.device.clone() };
 //!     if alerts.message(&alert).publish().await.is_err() {
-//!         return HandlerOutcome::retry();
+//!         return HandlerOutcome::retry_after(Duration::from_secs(5));
 //!     }
 //!     HandlerOutcome::ack()
 //! }

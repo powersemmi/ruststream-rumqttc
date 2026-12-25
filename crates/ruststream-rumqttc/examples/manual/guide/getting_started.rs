@@ -3,8 +3,8 @@
 //! hand.
 //!
 //! ```text
-//! docker compose up -d
-//! cargo run --example manual_guide_getting_started --features testing -- run
+//! just brokers-up
+//! cargo run --example manual_guide_getting_started --features testing,ruststream/logging -- run
 //! ```
 
 use std::future::{Future, ready};

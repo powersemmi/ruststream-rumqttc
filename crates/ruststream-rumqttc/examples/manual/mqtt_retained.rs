@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! cargo test --example manual_mqtt_retained --features testing
-//! cargo run --example manual_mqtt_retained -- run
+//! cargo run --example manual_mqtt_retained --features testing,ruststream/logging -- run
 //! ```
 
 use std::process::ExitCode;
@@ -77,7 +77,8 @@ where
             .await
         {
             tracing::warn!(telemetry.device, %err, "state not announced");
-            return Err(HandlerOutcome::retry());
+            // A late copy would overwrite a newer state, and the next reading replaces this one.
+            return Err(HandlerOutcome::drop());
         }
         Ok(())
     }
@@ -114,6 +115,7 @@ fn service(broker: MqttBroker) -> RustStream {
                 .build(),
         )
         .out(States, Publish::default().qos(Qos::AtLeastOnce))
+        // A filter names no single topic, so the mount names where a retry copy would go.
         .out_retry(Publish::default())
         .to("devices/retry/telemetry")
     })
@@ -126,16 +128,19 @@ fn main() -> ExitCode {
 }
 
 #[cfg(test)]
+#[path = "../../tests/live_broker/mod.rs"]
+mod live;
+
+#[cfg(test)]
 mod tests {
     use std::error::Error;
-    use std::time::Duration;
 
     use ruststream::runtime::PublishError;
     use ruststream::testing::TestApp;
     use ruststream_rumqttc::MqttError;
     use ruststream_rumqttc::prelude::*;
 
-    use super::{DeviceState, ServiceStatus, States, Telemetry, app, service};
+    use super::{DeviceState, ServiceStatus, States, Telemetry, app, live, service};
 
     /// The stand's URL, or `None` without one; `RUSTSTREAM_REQUIRE_LIVE` turns the skip into a
     /// failure.
@@ -209,17 +214,17 @@ mod tests {
 
     /// A dashboard that subscribes after the announcements were made.
     fn dashboard(url: &str) -> RustStream {
-        RustStream::new(AppInfo::new("dashboard", "0.1.0")).with_broker(
-            MqttBroker::new(url, format!("dashboard-{}", std::process::id())),
-            |b| b.include(watch_status).include(watch_state),
-        )
+        RustStream::new(AppInfo::new("dashboard", "0.1.0"))
+            .with_broker(MqttBroker::new(url, live::client_id("dashboard")), |b| {
+                b.include(watch_status).include(watch_state)
+            })
     }
 
     /// Clears what an earlier run left on the two topics: an empty retained payload removes the
     /// retained message.
     fn clearing(url: &str) -> RustStream {
         RustStream::new(AppInfo::new("clearing", "0.1.0")).with_broker(
-            MqttBroker::new(url, format!("clearing-{}", std::process::id())),
+            MqttBroker::new(url, live::client_id("clearing")),
             |b| {
                 b.after_startup(
                     Publish::default().retain(true),
@@ -251,7 +256,7 @@ mod tests {
             .shutdown()
             .await?;
 
-        let id = format!("state-tracker-{}", std::process::id());
+        let id = live::client_id("state-tracker");
         let tb = TestApp::start_live(service(MqttBroker::new(&url, id))).await?;
         tb.broker::<MqttBroker>()
             .message(&hot())
@@ -261,9 +266,9 @@ mod tests {
         tb.shutdown().await?;
 
         let tb = TestApp::start_live(dashboard(&url)).await?;
-        // Nothing is published here: the retained messages arrive with the subscriptions, so the
-        // harness lets a moment of real time pass for them.
-        tb.advance(Duration::from_secs(1)).await?;
+        // Nothing is published here: the retained messages arrive with the subscriptions.
+        live::expect_received(&tb, "services/state-tracker/status", 1).await?;
+        live::expect_received(&tb, "devices/dev42/state", 1).await?;
         tb.broker::<MqttBroker>()
             .subscriber("services/state-tracker/status")
             .assert_called_once()

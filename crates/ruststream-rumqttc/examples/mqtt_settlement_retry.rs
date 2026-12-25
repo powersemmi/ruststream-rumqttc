@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! cargo test --example mqtt_settlement_retry --features testing
-//! cargo run --example mqtt_settlement_retry -- run
+//! cargo run --example mqtt_settlement_retry --features testing,ruststream/logging -- run
 //! ```
 
 use std::time::Duration;
@@ -57,14 +57,17 @@ fn service(broker: MqttBroker) -> RustStream {
 // --8<-- [end:app]
 
 #[cfg(test)]
+#[path = "../tests/live_broker/mod.rs"]
+mod live;
+
+#[cfg(test)]
 mod tests {
     use std::error::Error;
-    use std::time::Duration;
 
     use ruststream::testing::TestApp;
     use ruststream_rumqttc::prelude::*;
 
-    use super::{Firmware, app, service};
+    use super::{Firmware, app, live, service};
 
     /// The stand's URL, or `None` without one; `RUSTSTREAM_REQUIRE_LIVE` turns the skip into a
     /// failure.
@@ -114,7 +117,7 @@ mod tests {
         let Some(url) = live_url() else {
             return Ok(());
         };
-        let client_id = format!("device-agent-{}", std::process::id());
+        let client_id = live::client_id("device-agent");
 
         let tb = TestApp::start_live(service(MqttBroker::new(&url, &client_id))).await?;
         tb.broker::<MqttBroker>()
@@ -128,9 +131,8 @@ mod tests {
         tb.shutdown().await?;
 
         let tb = TestApp::start_live(service(MqttBroker::new(&url, &client_id))).await?;
-        // Nothing is published here: the message arrives from the session, so the harness lets
-        // a moment of real time pass for it.
-        tb.advance(Duration::from_secs(1)).await?;
+        // Nothing is published here: the message arrives from the session.
+        live::expect_received(&tb, "devices/dev42/firmware", 1).await?;
         tb.broker::<MqttBroker>()
             .subscriber("devices/dev42/firmware")
             .assert_called_once()

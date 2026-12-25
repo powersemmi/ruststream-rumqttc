@@ -18,6 +18,7 @@ Each subscription leaves its filter on the server as it closes, so a persistent 
 
 Then the broker sends a `DISCONNECT` behind everything already queued.
 It waits up to 5 seconds for the connection task to write the queue out, and logs a warning when they run out.
+Once the `DISCONNECT` is out, the server has a second to close the connection before the client does.
 The server discards the [last will](./last-will.md) of a connection that ends this way.
 
 A [publisher](../publishing/index.md) taken before the shutdown keeps pointing at the closed connection.

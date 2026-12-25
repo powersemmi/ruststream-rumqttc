@@ -11,6 +11,9 @@ use serde::{Deserialize, Serialize};
 
 use ruststream_rumqttc::prelude::*;
 
+/// How long a reading waits before its alert is tried again.
+const BACKOFF: Duration = Duration::from_secs(5);
+
 #[subscriber("broker-shutdown/telemetry")]
 async fn check(telemetry: &Telemetry, Out(alerts): Out<impl Publisher>) -> HandlerOutcome {
     if telemetry.temperature <= 30.0 {
@@ -21,7 +24,7 @@ async fn check(telemetry: &Telemetry, Out(alerts): Out<impl Publisher>) -> Handl
     };
     if let Err(err) = alerts.message(&alert).publish().await {
         tracing::warn!(subscription = "broker-shutdown/telemetry", error = %err, "alert not published");
-        return HandlerOutcome::retry();
+        return HandlerOutcome::retry_after(BACKOFF);
     }
     HandlerOutcome::ack()
 }

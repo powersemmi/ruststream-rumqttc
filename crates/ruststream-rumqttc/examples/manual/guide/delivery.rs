@@ -4,7 +4,7 @@
 //! ```text
 //! cargo test --example manual_guide_delivery --features testing
 //! MQTT_TEST_URL=mqtt://127.0.0.1:1883 cargo test --example manual_guide_delivery --features testing
-//! cargo run --example manual_guide_delivery --features testing -- run
+//! cargo run --example manual_guide_delivery --features testing,ruststream/logging -- run
 //! ```
 
 use std::future::{Future, ready};

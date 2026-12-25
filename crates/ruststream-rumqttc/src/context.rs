@@ -107,7 +107,8 @@ impl MqttContext {
 ///         return HandlerOutcome::ack();
 ///     }
 ///     if alerts.message(&Alert { topic }).publish().await.is_err() {
-///         return HandlerOutcome::retry();
+///         // A retry copy arrives on the retry topic, and the alert would name that one.
+///         return HandlerOutcome::drop();
 ///     }
 ///     HandlerOutcome::ack()
 /// }
@@ -118,6 +119,7 @@ impl MqttContext {
 ///         |b| {
 ///             b.include(watch)
 ///                 .out(DefaultSlot, Publish::default())
+///                 // A filter names no single topic, so the mount names where a copy would go.
 ///                 .out_retry(Publish::default())
 ///                 .to("devices/retry/telemetry")
 ///         },

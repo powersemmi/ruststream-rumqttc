@@ -192,6 +192,7 @@ const DEFAULT_RECEIVE_MAXIMUM: NonZeroU16 = NonZeroU16::new(1000).unwrap();
 /// # #[cfg(feature = "testing")]
 /// # mod demo {
 /// use std::error::Error;
+/// use std::time::Duration;
 ///
 /// use ruststream::testing::TestApp;
 /// use ruststream_rumqttc::prelude::*;
@@ -216,7 +217,7 @@ const DEFAULT_RECEIVE_MAXIMUM: NonZeroU16 = NonZeroU16::new(1000).unwrap();
 ///     }
 ///     let alert = Alert { device: telemetry.device.clone() };
 ///     if alerts.message(&alert).publish().await.is_err() {
-///         return HandlerOutcome::retry();
+///         return HandlerOutcome::retry_after(Duration::from_secs(5));
 ///     }
 ///     HandlerOutcome::ack()
 /// }
@@ -457,7 +458,7 @@ impl MqttBroker {
     ///
     /// The client verifies the server against this certificate authority and no other store, so
     /// it is what a TLS connection needs rather than an option on one: a `mqtts://` URL without
-    /// it is refused when the broker connects, naming this setting.
+    /// it, or with an empty one, is refused when the broker connects, naming this setting.
     pub fn tls_ca(mut self, ca: impl Into<Vec<u8>>) -> Self {
         self.tls_ca = Some(ca.into());
         self
@@ -465,7 +466,8 @@ impl MqttBroker {
 
     /// Authenticates with a TLS client certificate (both PEM), as managed MQTT services
     /// commonly require. Asks for TLS on its own, and [`tls_ca`](Self::tls_ca) is what verifies
-    /// the server, so a connection that sets this and not that one is refused.
+    /// the server, so a connection that sets this and not that one is refused. So is one with an
+    /// empty certificate or key.
     pub fn tls_client_auth(mut self, cert: impl Into<Vec<u8>>, key: impl Into<Vec<u8>>) -> Self {
         self.tls_client_auth = Some((cert.into(), key.into()));
         self
@@ -651,16 +653,25 @@ impl MqttBroker {
         }
         if tls_from_scheme || self.tls_ca.is_some() || self.tls_client_auth.is_some() {
             // The client verifies the server against the certificates handed to it here and
-            // against no other store, so an empty one trusts nothing: every handshake would fail,
-            // and the connection task would read that as transient and retry until `connect`
-            // times out. Refusing here is the difference between a message naming the missing
-            // setting and half a minute of silence.
-            let Some(ca) = self.tls_ca.clone() else {
+            // against no other store, so an empty one trusts nothing and every handshake would
+            // fail. Refusing here names the missing setting, whether or not the server can be
+            // reached, and refuses it in process too, where there is no handshake.
+            // An empty one is what an unset variable leaves behind.
+            let Some(ca) = self.tls_ca.clone().filter(|ca| !ca.is_empty()) else {
                 return Err(MqttError::Invalid(
                     "a TLS connection needs the certificate authority to trust: call tls_ca(pem)"
                         .to_owned(),
                 ));
             };
+            if let Some((cert, key)) = &self.tls_client_auth
+                && (cert.is_empty() || key.is_empty())
+            {
+                return Err(MqttError::Invalid(
+                    "a TLS client certificate needs both its certificate and its key, and one \
+                     given to tls_client_auth(cert, key) is empty"
+                        .to_owned(),
+                ));
+            }
             options.set_transport(Transport::tls(ca, self.tls_client_auth.clone(), None));
         }
         Ok(options)
@@ -1030,6 +1041,9 @@ impl ConnectedMqttBroker {
 mod tests {
     use std::hash::{BuildHasher, Hasher, RandomState};
 
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
     use super::*;
 
     fn broker(url: &str) -> MqttBroker {
@@ -1075,18 +1089,49 @@ mod tests {
         }
     }
 
+    /// The server closes the connection after a `DISCONNECT`. A client that closes first, with a
+    /// packet from the server unread, resets the connection, and a server that meets the reset
+    /// before the `DISCONNECT` publishes the last will of a service that stopped cleanly.
+    #[tokio::test]
+    async fn shutdown_leaves_the_server_to_close_the_connection() {
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("the server binds");
+        let url = format!("mqtt://{}", listener.local_addr().expect("an address"));
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.expect("the client dials");
+            let mut packet = [0; 256];
+            let _ = socket.read(&mut packet).await.expect("the CONNECT");
+            socket
+                .write_all(&[0x20, 3, 0, 0, 0])
+                .await
+                .expect("the CONNACK");
+            let _ = socket.read(&mut packet).await.expect("the DISCONNECT");
+            assert_eq!(packet[0], 0xe0, "a DISCONNECT ends the session");
+            let next =
+                tokio::time::timeout(Duration::from_millis(200), socket.read(&mut packet)).await;
+            assert!(next.is_err(), "the client closed first: {next:?}");
+        });
+
+        let connected = broker(&url).connect().await.expect("the broker connects");
+        connected.shutdown().await.expect("the shutdown succeeds");
+        server.await.expect("the server saw a clean end");
+    }
+
     /// TLS with nothing to verify the server against is a connection that can never succeed, so
     /// the setting that is missing is named instead. Each of the three ways to ask for TLS
-    /// answers the same.
+    /// answers the same, and an empty authority (a variable that was never set) is a missing one.
     #[tokio::test]
     async fn tls_without_a_certificate_authority_is_refused_before_any_io() {
         let scheme = MqttBroker::new("mqtts://127.0.0.1:8883", "tls-scheme");
         let client_auth =
             broker("mqtt://127.0.0.1:1").tls_client_auth(b"cert".to_vec(), b"key".to_vec());
+        let empty = broker("mqtt://127.0.0.1:1").tls_ca(Vec::new());
 
         for (broker, asked) in [
             (scheme, "the URL scheme"),
             (client_auth, "a client certificate"),
+            (empty, "an empty authority"),
         ] {
             let error = broker
                 .connect()
@@ -1096,6 +1141,31 @@ mod tests {
                 matches!(&error, MqttError::Invalid(reason) if reason.contains("tls_ca")),
                 "{asked} asks for TLS, and the refusal names what is missing: {error}"
             );
+        }
+    }
+
+    /// An empty client certificate or key can never complete a handshake either, so it is refused
+    /// by name in both modes: in process there is no handshake to fail later.
+    #[tokio::test]
+    async fn an_empty_client_certificate_or_key_is_refused_before_any_io() {
+        for (cert, key) in [(&b""[..], &b"key"[..]), (b"cert", b""), (b"", b"")] {
+            let configured = || {
+                broker("mqtt://127.0.0.1:1")
+                    .tls_ca(b"ca".to_vec())
+                    .tls_client_auth(cert, key)
+            };
+            let error = configured()
+                .options()
+                .expect_err("the client has nothing to present");
+            assert!(
+                matches!(&error, MqttError::Invalid(reason) if reason.contains("tls_client_auth")),
+                "the refusal names the setting: {error}"
+            );
+            #[cfg(feature = "testing")]
+            configured()
+                .connect_in_process()
+                .await
+                .expect_err("a test refuses what a service cannot connect with");
         }
     }
 

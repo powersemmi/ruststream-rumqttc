@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! cargo test --example mqtt_publishing_publish --features testing
-//! cargo run --example mqtt_publishing_publish -- run
+//! cargo run --example mqtt_publishing_publish --features testing,ruststream/logging -- run
 //! ```
 
 use ruststream::schemars::JsonSchema;

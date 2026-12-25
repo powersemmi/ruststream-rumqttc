@@ -145,6 +145,10 @@ fn app() -> impl App {
 // --8<-- [end:declaration]
 
 #[cfg(test)]
+#[path = "../tests/live_broker/mod.rs"]
+mod live;
+
+#[cfg(test)]
 mod tests {
     use std::error::Error;
     use std::time::Duration;
@@ -153,7 +157,7 @@ mod tests {
     use ruststream::testing::{Outcome, TestApp};
     use ruststream_rumqttc::prelude::*;
 
-    use super::{BACKOFF, Reading, app};
+    use super::{BACKOFF, Reading, app, live};
 
     /// The stand's URL, or `None` without one; `RUSTSTREAM_REQUIRE_LIVE` turns the skip into a
     /// failure.
@@ -355,7 +359,7 @@ mod tests {
 
     fn deferring(url: &str) -> RustStream {
         RustStream::new(AppInfo::new("telemetry-retries", "0.1.0")).with_broker(
-            MqttBroker::new(url, format!("telemetry-retries-{}", std::process::id())),
+            MqttBroker::new(url, live::client_id("telemetry-retries")),
             |b| b.include(defer_once),
         )
     }

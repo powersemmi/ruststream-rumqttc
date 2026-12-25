@@ -167,8 +167,9 @@ mod tests {
         let tb = TestApp::start_live(dashboard(&url)).await?;
         let topic = status_topic();
 
-        // A clean shutdown sends a DISCONNECT, and the server publishes no will. The status the
-        // test publishes next is the first one the dashboard reads.
+        // A clean shutdown sends a DISCONNECT, and the server publishes no will. The check can
+        // only show that none had arrived before the status the test publishes next: the two
+        // travel on different connections, so a will still on its way would pass here.
         TestApp::start_live(service(broker(&url, &service_id())))
             .await?
             .shutdown()
@@ -183,24 +184,19 @@ mod tests {
             .broker::<MqttBroker>()
             .subscriber(&topic)
             .received::<Status>();
-        assert_eq!(received.first(), Some(&online), "{received:?}");
+        assert_eq!(received, [Status { online: true }], "{received:?}");
 
-        // A crash ends the connection without one, and the server publishes the will before the
-        // status the test publishes after it.
+        // A crash ends the connection without one, and the server publishes the will.
         let url_for_crash = url.clone();
         live::crash(move || service(broker(&url_for_crash, &service_id())))?;
-        tb.broker::<MqttBroker>()
-            .message(&online)
-            .to(&topic)
-            .publish()
-            .await?;
+        live::expect_received(&tb, &topic, 2).await?;
         let received = tb
             .broker::<MqttBroker>()
             .subscriber(&topic)
             .received::<Status>();
         assert_eq!(
-            received.get(1),
-            Some(&Status { online: false }),
+            received,
+            [Status { online: true }, Status { online: false }],
             "{received:?}"
         );
 

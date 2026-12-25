@@ -175,11 +175,12 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn the_password_listener_accepts_the_login_in_the_url() -> Result<(), Box<dyn Error>> {
-        let Some(url) = live::url("MQTT_TEST_AUTH_URL") else {
+        let Some((url, password)) = live::auth() else {
             return Ok(());
         };
-        // The stand's password, percent-encoded the way a connection string writes it.
-        let url = url.replacen("://", "://tester:s%33cret@", 1);
+        // Percent-encoded the way a connection string writes it, so the decoding is proved too.
+        let login = format!("://tester:{}@", live::percent_encoded(&password));
+        let url = url.replacen("://", &login, 1);
         let id = live::client_id("broker-security-url");
         records_a_reading(TestApp::start_live(service(url_broker(&url, &id))).await?).await
     }

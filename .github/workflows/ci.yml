@@ -50,7 +50,8 @@ jobs:
               - 'Cargo.lock'
               - 'rust-toolchain.toml'
               - 'rustfmt.toml'
-              # the stand the broker-integration job starts
+              # the recipe the broker-integration job runs and the stand it starts
+              - 'justfile'
               - 'docker-compose.test.yml'
               - 'mosquitto.test.conf'
               - 'scripts/stand_tls_certs.sh'
@@ -336,15 +337,6 @@ jobs:
         with:
           persist-credentials: false
 
-      # The same stand `just test-brokers` starts, so the authenticated listener and the
-      # anonymous one are defined once and this job cannot drift from a developer's run.
-      - name: Start mosquitto
-        timeout-minutes: 2
-        run: |
-          scripts/stand_tls_certs.sh
-          docker compose -f docker-compose.test.yml up -d --wait
-          docker compose -f docker-compose.test.yml logs | tail -3
-
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
@@ -354,26 +346,16 @@ jobs:
           # Saved from main only: a pull request reuses main's cache and never replaces it.
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      - name: Run integration + conformance against mosquitto
-        env:
-          MQTT_TEST_URL: mqtt://127.0.0.1:1883
-          MQTT_TEST_AUTH_URL: mqtt://127.0.0.1:1884
-          # The stand's password, defined in docker-compose.test.yml.
-          MQTT_TEST_AUTH_PASSWORD: s3cret
-          MQTT_TEST_TLS_URL: mqtts://127.0.0.1:8883
-          MQTT_TEST_TLS_DIR: ${{ github.workspace }}/.stand-tls
-          # The gated tests skip themselves without the URL, so a renamed variable or a dropped
-          # env block would leave this job green having asserted nothing. With this set, a
-          # missing URL fails the suite instead of skipping it.
-          RUSTSTREAM_REQUIRE_LIVE: "1"
-        run: >-
-          cargo test --locked -p ruststream-rumqttc --all-features --test suite --
-          integration_mqtt:: conformance_mqtt:: handlers_live_mqtt:: overlap_live_mqtt::
-          both_modes_mqtt:: disconnect_live_mqtt:: reconnect_live_mqtt:: --test-threads=1
+      - name: Install just
+        uses: taiki-e/install-action@v2.91.2
+        with:
+          tool: just
 
-      - name: Cleanup
-        if: always()
-        run: docker compose -f docker-compose.test.yml down -v
+      # The recipe sets RUSTSTREAM_REQUIRE_LIVE: with a broker up, a test that skips is a defect,
+      # because a live test that returns early reports ok.
+      - name: Run integration + conformance against mosquitto
+        timeout-minutes: 30
+        run: just test-brokers
 
   docs:
     name: Build site

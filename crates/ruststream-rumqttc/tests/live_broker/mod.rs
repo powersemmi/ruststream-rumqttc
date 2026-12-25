@@ -1,5 +1,6 @@
 //! What the live tests of the broker examples share: the gate on the stand's addresses, a client
-//! id no other run holds, and a process that dies without a word.
+//! id no other run holds, a process that dies without a word, and the wait for a delivery the
+//! test did not publish.
 //!
 //! A live test skips when its address is unset, which keeps `cargo test` usable on a machine with
 //! no broker. The same skip in a job that stood a broker up is a lie, because a test that returns
@@ -9,13 +10,16 @@
 #![allow(dead_code)]
 
 use std::error::Error;
+use std::fmt::Write;
 use std::panic::Location;
 use std::path::PathBuf;
 use std::process;
 use std::thread;
+use std::time::Duration;
 
 use ruststream::runtime::App;
-use ruststream::testing::TestApp;
+use ruststream::testing::{TestApp, TestError};
+use ruststream_rumqttc::MqttBroker;
 
 /// The variable a job sets to say it stood a broker up, so skipping past it is a defect.
 pub(crate) const REQUIRE_LIVE: &str = "RUSTSTREAM_REQUIRE_LIVE";
@@ -100,4 +104,83 @@ where
     })
     .join()
     .map_err(|_| "the crashing service panicked")?
+}
+
+/// Waits until the subscription `name` received at least `count` deliveries.
+///
+/// For deliveries the test did not publish (a retained message, a session redelivery, a will):
+/// the harness does not know they are coming, so it does not wait for them.
+///
+/// # Errors
+///
+/// Returns the error [`TestApp::advance`] fails with.
+///
+/// # Panics
+///
+/// Panics when they have not arrived after about ten seconds.
+pub(crate) async fn expect_received(
+    tb: &TestApp<()>,
+    name: &str,
+    count: usize,
+) -> Result<(), TestError> {
+    let received = || {
+        let broker = tb.broker::<MqttBroker>();
+        broker.subscriber(name).received_raw().len()
+    };
+    wait(tb, || received() >= count).await?;
+    let got = received();
+    assert!(
+        got >= count,
+        "subscriber {name:?} received {got} of {count} deliveries"
+    );
+    Ok(())
+}
+
+/// [`expect_received`] for one payload, where how many deliveries come before it is not fixed.
+///
+/// # Errors
+///
+/// Returns the error [`TestApp::advance`] fails with.
+///
+/// # Panics
+///
+/// Panics when it has not arrived after about ten seconds.
+pub(crate) async fn expect_payload(
+    tb: &TestApp<()>,
+    name: &str,
+    payload: &[u8],
+) -> Result<(), TestError> {
+    let received = || {
+        let broker = tb.broker::<MqttBroker>();
+        broker.subscriber(name).received_raw()
+    };
+    let arrived = || received().iter().any(|one| one.as_ref() == payload);
+    wait(tb, arrived).await?;
+    assert!(
+        arrived(),
+        "subscriber {name:?} never received {:?}, only {:?}",
+        String::from_utf8_lossy(payload),
+        received()
+    );
+    Ok(())
+}
+
+/// Lets the stand's time pass until `done`, for about ten seconds at most.
+async fn wait(tb: &TestApp<()>, done: impl Fn() -> bool) -> Result<(), TestError> {
+    for _ in 0..100 {
+        if done() {
+            break;
+        }
+        tb.advance(Duration::from_millis(100)).await?;
+    }
+    Ok(())
+}
+
+/// Every byte of `password` percent-encoded, the most a URL may encode a password.
+pub(crate) fn percent_encoded(password: &str) -> String {
+    password.bytes().fold(String::new(), |mut encoded, byte| {
+        // Writing into a `String` cannot fail.
+        let _ = write!(encoded, "%{byte:02X}");
+        encoded
+    })
 }

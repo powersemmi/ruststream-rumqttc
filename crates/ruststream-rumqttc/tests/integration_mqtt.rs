@@ -280,6 +280,14 @@ async fn a_retained_message_does_not_reach_a_shared_subscription() {
     let Some(url) = test_url() else { return };
     let topic = unique("retained-shared");
 
+    // A publish is only queued when it returns, and nothing orders it against a subscribe on
+    // another connection. A consumer that reads it says the broker holds it.
+    let early = connect(&url, "retained-shared-early").await;
+    let mut witness = early
+        .subscribe_topic(MqttTopic::new(&topic))
+        .await
+        .expect("the witness subscribes");
+
     let sender = connect(&url, "retained-shared-sender").await;
     let publisher = sender.publisher();
     publisher
@@ -289,6 +297,16 @@ async fn a_retained_message_does_not_reach_a_shared_subscription() {
         .publish()
         .await
         .expect("publish succeeds");
+    {
+        let mut stream = pin!(witness.stream());
+        let message = tokio::time::timeout(RECV_TIMEOUT, stream.next())
+            .await
+            .expect("the witness reads the publish")
+            .expect("stream is open")
+            .expect("delivery is ok");
+        assert_eq!(message.payload(), b"online");
+        message.ack().await.expect("ack succeeds");
+    }
 
     let group = connect(&url, "retained-shared-group").await;
     let mut shared = group
@@ -1017,6 +1035,18 @@ async fn an_empty_retained_payload_clears_the_topic() {
         .publish()
         .await
         .expect("the retained message is cleared");
+    // The publish is only queued here. Once the standing subscription reads it, the broker has
+    // cleared the topic before the next one subscribes.
+    {
+        let mut stream = pin!(kept.stream());
+        let message = tokio::time::timeout(RECV_TIMEOUT, stream.next())
+            .await
+            .expect("the standing subscription reads the empty payload")
+            .expect("stream is open")
+            .expect("delivery is ok");
+        assert_eq!(message.payload(), b"");
+        message.ack().await.expect("ack succeeds");
+    }
 
     let late = connect(&url, "cleared-late").await;
     let mut nothing_kept = late

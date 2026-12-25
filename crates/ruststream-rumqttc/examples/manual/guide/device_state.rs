@@ -192,7 +192,6 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use std::error::Error;
-    use std::time::Duration;
 
     use ruststream::testing::TestApp;
     use ruststream_rumqttc::prelude::*;
@@ -340,7 +339,8 @@ mod tests {
 
         // The dashboard starts afterwards and receives both retained messages on subscribe.
         let board = TestApp::start_live(dashboard(&url)).await?;
-        board.advance(Duration::from_secs(1)).await?;
+        live::expect_received(&board, STATUS, 1).await?;
+        live::expect_received(&board, &state_topic(), 1).await?;
         board
             .broker::<MqttBroker>()
             .subscriber(STATUS)
@@ -356,7 +356,7 @@ mod tests {
         let crash_url = url.clone();
         let crash_id = id.clone();
         live::crash(move || service(broker(&crash_url, &crash_id)))?;
-        board.advance(Duration::from_secs(1)).await?;
+        live::expect_payload(&board, STATUS, b"offline").await?;
         let statuses = board
             .broker::<MqttBroker>()
             .subscriber(STATUS)

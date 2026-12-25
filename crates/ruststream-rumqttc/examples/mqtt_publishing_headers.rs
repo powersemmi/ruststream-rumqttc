@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! cargo test --example mqtt_publishing_headers --features testing
-//! cargo run --example mqtt_publishing_headers -- run
+//! cargo run --example mqtt_publishing_headers --features testing,ruststream/logging -- run
 //! ```
 
 // The derive and the value a publish transform reads share the name in different namespaces: the

@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! cargo test --example manual_mqtt_retained --features testing
-//! cargo run --example manual_mqtt_retained -- run
+//! cargo run --example manual_mqtt_retained --features testing,ruststream/logging -- run
 //! ```
 
 use std::process::ExitCode;
@@ -77,7 +77,8 @@ where
             .await
         {
             tracing::warn!(telemetry.device, %err, "state not announced");
-            return Err(HandlerOutcome::retry());
+            // A late copy would overwrite a newer state, and the next reading replaces this one.
+            return Err(HandlerOutcome::drop());
         }
         Ok(())
     }
@@ -114,6 +115,7 @@ fn service(broker: MqttBroker) -> RustStream {
                 .build(),
         )
         .out(States, Publish::default().qos(Qos::AtLeastOnce))
+        // A filter names no single topic, so the mount names where a retry copy would go.
         .out_retry(Publish::default())
         .to("devices/retry/telemetry")
     })

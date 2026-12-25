@@ -3,14 +3,16 @@
 //! the environment.
 //!
 //! ```text
-//! MQTT_URL=mqtts://mqtt.example.com:8883 MQTT_CLIENT_ID=telemetry-1 MQTT_USERNAME=telemetry \
-//!     MQTT_PASSWORD=... MQTT_CA=ca.pem MQTT_CERT=client.pem MQTT_KEY=client.key \
-//!     cargo run --example guide_production --features testing -- run
+//! just brokers-up
+//! MQTT_URL=mqtts://127.0.0.1:8883 MQTT_CLIENT_ID=telemetry-1 MQTT_USERNAME=telemetry \
+//!     MQTT_PASSWORD=unused MQTT_CA=.stand-tls/ca.crt MQTT_CERT=.stand-tls/client.crt \
+//!     MQTT_KEY=.stand-tls/client.key \
+//!     cargo run --example guide_production --features testing,ruststream/logging -- run
 //! ```
 
 use std::num::{NonZeroU16, NonZeroU32};
 use std::time::Duration;
-use std::{env, fs};
+use std::{env, fs, io};
 
 use ruststream_rumqttc::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -28,18 +30,27 @@ struct Deployment {
 }
 
 impl Deployment {
-    fn from_env() -> Self {
-        let read = |name: &str| env::var(name).unwrap_or_default();
-        let file = |name: &str| fs::read(read(name)).unwrap_or_default();
-        Self {
-            url: read("MQTT_URL"),
-            client_id: read("MQTT_CLIENT_ID"),
-            username: read("MQTT_USERNAME"),
-            password: read("MQTT_PASSWORD"),
-            ca: file("MQTT_CA"),
-            cert: file("MQTT_CERT"),
-            key: file("MQTT_KEY"),
-        }
+    /// An unset variable or an unreadable file is an error that names it.
+    fn from_env() -> io::Result<Self> {
+        Self::read(|name| env::var(name))
+    }
+
+    fn read(var: impl Fn(&str) -> Result<String, env::VarError>) -> io::Result<Self> {
+        let read = |name: &str| var(name).map_err(|err| io::Error::other(format!("{name}: {err}")));
+        let file = |name: &str| {
+            let path = read(name)?;
+            fs::read(&path)
+                .map_err(|err| io::Error::new(err.kind(), format!("{name}: {path}: {err}")))
+        };
+        Ok(Self {
+            url: read("MQTT_URL")?,
+            client_id: read("MQTT_CLIENT_ID")?,
+            username: read("MQTT_USERNAME")?,
+            password: read("MQTT_PASSWORD")?,
+            ca: file("MQTT_CA")?,
+            cert: file("MQTT_CERT")?,
+            key: file("MQTT_KEY")?,
+        })
     }
 }
 
@@ -80,12 +91,15 @@ fn service(broker: MqttBroker) -> RustStream {
 
 #[ruststream::app]
 fn app() -> impl App<State = ()> {
-    service(broker(Deployment::from_env()))
+    service(broker(
+        Deployment::from_env().expect("the deployment's settings"),
+    ))
 }
 // --8<-- [end:service]
 
 #[cfg(test)]
 mod tests {
+    use std::env::VarError;
     use std::error::Error;
     use std::hash::{BuildHasher, Hasher, RandomState};
     use std::time::Duration;
@@ -110,6 +124,40 @@ mod tests {
             cert: b"-----BEGIN CERTIFICATE-----".to_vec(),
             key: b"-----BEGIN PRIVATE KEY-----".to_vec(),
         }
+    }
+
+    #[test]
+    fn an_unset_variable_is_named() {
+        let error = Deployment::read(|name| match name {
+            "MQTT_PASSWORD" => Err(VarError::NotPresent),
+            _ => Ok("Cargo.toml".to_owned()),
+        })
+        .err()
+        .map(|error| error.to_string());
+
+        assert!(
+            error
+                .as_deref()
+                .is_some_and(|error| error.contains("MQTT_PASSWORD")),
+            "{error:?}",
+        );
+    }
+
+    #[test]
+    fn an_unreadable_file_is_named() {
+        let error = Deployment::read(|name| match name {
+            "MQTT_CERT" => Ok("certs/missing.crt".to_owned()),
+            _ => Ok("Cargo.toml".to_owned()),
+        })
+        .err()
+        .map(|error| error.to_string());
+
+        assert!(
+            error
+                .as_deref()
+                .is_some_and(|error| error.contains("certs/missing.crt")),
+            "{error:?}",
+        );
     }
 
     #[tokio::test]

@@ -38,7 +38,8 @@ where
             .await
             .is_err()
         {
-            return Err(HandlerOutcome::retry());
+            // A retry copy arrives on the retry topic, and the alert would name that one.
+            return Err(HandlerOutcome::drop());
         }
         Ok(())
     }
@@ -55,6 +56,7 @@ fn app() -> impl App {
             let check = subscriber("devices/+/telemetry", Check).map_source(|_| telemetry());
             b.include(check.build())
                 .out(DefaultSlot, Publish::default().qos(Qos::ExactlyOnce))
+                // A filter names no single topic, so the mount names where a retry copy would go.
                 .out_retry(Publish::default())
                 .to("devices/retry/telemetry")
         },

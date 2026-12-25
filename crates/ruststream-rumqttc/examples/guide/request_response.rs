@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! cargo test --example guide_request_response --features testing
-//! cargo run --example guide_request_response --features testing -- run
+//! cargo run --example guide_request_response --features testing,ruststream/logging -- run
 //! ```
 
 // The derive and the value a publish transform reads share the name in different namespaces: the

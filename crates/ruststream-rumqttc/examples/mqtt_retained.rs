@@ -7,7 +7,7 @@
 //!
 //! ```text
 //! cargo test --example mqtt_retained --features testing
-//! cargo run --example mqtt_retained -- run
+//! cargo run --example mqtt_retained --features testing,ruststream/logging -- run
 //! ```
 
 use ruststream::runtime::PublishError;
@@ -70,7 +70,8 @@ async fn announce_state(
         .await
     {
         tracing::warn!(telemetry.device, %err, "state not announced");
-        return HandlerOutcome::retry();
+        // A late copy would overwrite a newer state, and the next reading replaces this one.
+        return HandlerOutcome::drop();
     }
     HandlerOutcome::ack()
 }
@@ -99,6 +100,7 @@ fn service(broker: MqttBroker) -> RustStream {
         // what one message changes.
         .include(announce_state)
         .out(States, Publish::default().qos(Qos::AtLeastOnce))
+        // A filter names no single topic, so the mount names where a retry copy would go.
         .out_retry(Publish::default())
         .to("devices/retry/telemetry")
     })

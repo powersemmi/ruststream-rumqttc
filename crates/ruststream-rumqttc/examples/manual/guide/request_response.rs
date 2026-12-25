@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! cargo test --example manual_guide_request_response --features testing
-//! cargo run --example manual_guide_request_response --features testing -- run
+//! cargo run --example manual_guide_request_response --features testing,ruststream/logging -- run
 //! ```
 
 use std::future::{Future, ready};

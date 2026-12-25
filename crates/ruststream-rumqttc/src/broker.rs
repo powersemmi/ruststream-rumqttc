@@ -192,6 +192,7 @@ const DEFAULT_RECEIVE_MAXIMUM: NonZeroU16 = NonZeroU16::new(1000).unwrap();
 /// # #[cfg(feature = "testing")]
 /// # mod demo {
 /// use std::error::Error;
+/// use std::time::Duration;
 ///
 /// use ruststream::testing::TestApp;
 /// use ruststream_rumqttc::prelude::*;
@@ -216,7 +217,7 @@ const DEFAULT_RECEIVE_MAXIMUM: NonZeroU16 = NonZeroU16::new(1000).unwrap();
 ///     }
 ///     let alert = Alert { device: telemetry.device.clone() };
 ///     if alerts.message(&alert).publish().await.is_err() {
-///         return HandlerOutcome::retry();
+///         return HandlerOutcome::retry_after(Duration::from_secs(5));
 ///     }
 ///     HandlerOutcome::ack()
 /// }

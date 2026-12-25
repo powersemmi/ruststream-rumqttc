@@ -4,7 +4,7 @@
 //!
 //! ```text
 //! cargo test --example manual_guide_retries --features testing
-//! cargo run --example manual_guide_retries --features testing -- run
+//! cargo run --example manual_guide_retries --features testing,ruststream/logging -- run
 //! ```
 
 use std::future::{Future, ready};

@@ -9,7 +9,7 @@
 //!
 //! ```text
 //! cargo test --example mqtt_retries --features testing
-//! cargo run --example mqtt_retries -- run
+//! cargo run --example mqtt_retries --features testing,ruststream/logging -- run
 //! ```
 
 // A test drives the app on its own task; the app's cold path carries no Send.

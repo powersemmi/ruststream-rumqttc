@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! cargo test --example manual_mqtt_settlement_retry --features testing
-//! cargo run --example manual_mqtt_settlement_retry -- run
+//! cargo run --example manual_mqtt_settlement_retry --features testing,ruststream/logging -- run
 //! ```
 
 use std::future::{Future, ready};

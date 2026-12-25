@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! just brokers-up
-//! cargo run --example manual_mqtt_service --features testing -- run
+//! cargo run --example manual_mqtt_service --features testing,ruststream/logging -- run
 //! cargo test --example manual_mqtt_service --features testing
 //! ```
 

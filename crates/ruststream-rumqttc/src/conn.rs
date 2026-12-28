@@ -575,6 +575,18 @@ pub(crate) struct Conn {
     pub(crate) parked: VecDeque<Request>,
     /// What a connection lost after startup does.
     pub(crate) policy: Policy,
+    /// How far the current connection is, for a shutdown that meets a recovery.
+    pub(crate) phase: Phase,
+}
+
+/// Where the session on the current connection stands.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Phase {
+    /// No `CONNACK` since the last connection was lost.
+    Down,
+    Up,
+    /// The `DISCONNECT` is on the wire.
+    Disconnected,
 }
 
 /// Whether the connection task keeps reading after an event.
@@ -589,6 +601,7 @@ impl Conn {
     /// Sets aside what the connection that failed with `err` left unconfirmed, and keeps the
     /// failure where `connect` can name it.
     pub(crate) fn lost(&mut self, err: &ConnectionError) {
+        self.phase = Phase::Down;
         // The client clears what it set aside as soon as a CONNACK reports a new session, before
         // this task sees that CONNACK.
         self.park();
@@ -617,10 +630,30 @@ impl Conn {
             }
             // The requests channel is FIFO, so every acknowledgement queued before shutdown is on
             // the wire once the DISCONNECT that shutdown queued last has been flushed.
-            Event::Outgoing(Outgoing::Disconnect) => return Flow::Stop,
+            Event::Outgoing(Outgoing::Disconnect) => {
+                self.phase = Phase::Disconnected;
+                return Flow::Stop;
+            }
             Event::Outgoing(_) => {}
         }
         Flow::Continue
+    }
+
+    /// Ends the session of a connection a recovery held when the broker shut down: writes the queue
+    /// out up to the `DISCONNECT`, then leaves the server to close.
+    async fn finish(&mut self) {
+        while self.phase == Phase::Up {
+            match self.eventloop.poll().await {
+                Ok(event) => {
+                    self.handle(event);
+                }
+                // A poll after the error would dial again.
+                Err(_) => return,
+            }
+        }
+        if self.phase == Phase::Disconnected {
+            until_closed(&mut self.eventloop).await;
+        }
     }
 
     /// Takes over what the client set aside from the connection that just failed: the publishes
@@ -700,7 +733,10 @@ pub(crate) async fn run(mut conn: Conn) {
                 conn.shared.end(&reason);
                 break;
             }
-            Recovered::Closing => break,
+            Recovered::Closing => {
+                conn.finish().await;
+                break;
+            }
         }
     }
     conn.shared.exited.store(true, Ordering::Release);
@@ -735,6 +771,7 @@ const STARTUP_LONGEST_PAUSE: Duration = Duration::from_secs(5);
 fn handle_incoming(conn: &mut Conn, packet: Packet) {
     match packet {
         Packet::ConnAck(connack) => {
+            conn.phase = Phase::Up;
             conn.unpark(connack.session_present);
             // Recorded before `connect` wakes: a subscription opened right after it reads whether
             // the server offers identifiers.
@@ -885,6 +922,7 @@ mod tests {
             first_connack: None,
             parked: VecDeque::new(),
             policy: Policy::Never,
+            phase: Phase::Down,
         };
         conn.eventloop.pending.extend(left);
         conn.park();

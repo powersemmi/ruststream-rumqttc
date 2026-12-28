@@ -36,7 +36,7 @@ use tokio::sync::{OnceCell, mpsc, oneshot};
 
 #[cfg(feature = "asyncapi")]
 use crate::asyncapi::{self, MqttLastWill, MqttServer};
-use crate::conn::{Conn, Shared, run};
+use crate::conn::{Conn, Phase, Shared, run};
 use crate::error::MqttError;
 use crate::filter::{MqttFilter, MqttTopic, Qos};
 #[cfg(feature = "testing")]
@@ -697,6 +697,7 @@ impl Broker for MqttBroker {
                     first_connack: Some(connack_tx),
                     parked: VecDeque::new(),
                     policy: Policy::new(&self),
+                    phase: Phase::Down,
                 }));
                 // The task retries transient failures itself; the first CONNACK (or a fatal
                 // refusal) decides whether connect succeeds.
@@ -1043,8 +1044,10 @@ mod tests {
 
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
+    use tokio::sync::Notify;
 
     use super::*;
+    use crate::reconnect::{Reconnected, Reconnector, Recovery};
 
     fn broker(url: &str) -> MqttBroker {
         MqttBroker::new(url, "describe")
@@ -1114,6 +1117,60 @@ mod tests {
         });
 
         let connected = broker(&url).connect().await.expect("the broker connects");
+        connected.shutdown().await.expect("the shutdown succeeds");
+        server.await.expect("the server saw a clean end");
+    }
+
+    /// Reconnects, says so, and is still at work when the service stops.
+    struct StillRestoring(Arc<Notify>);
+
+    impl Reconnector for StillRestoring {
+        async fn reconnect(&self, recovery: &mut Recovery<'_>) -> Result<Reconnected, MqttError> {
+            recovery.connect().await?;
+            self.0.notify_one();
+            std::future::pending().await
+        }
+    }
+
+    /// A shutdown that meets a custom reconnection holding a live connection ends that connection
+    /// as it ends any other: with a `DISCONNECT`, so the server publishes no last will.
+    #[tokio::test]
+    async fn a_shutdown_during_a_custom_reconnection_ends_the_session() {
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("the server binds");
+        let url = format!("mqtt://{}", listener.local_addr().expect("an address"));
+        let server = tokio::spawn(async move {
+            let mut packet = [0; 256];
+            let mut accept = async || {
+                let (mut socket, _) = listener.accept().await.expect("the client dials");
+                let _ = socket.read(&mut packet).await.expect("the CONNECT");
+                socket
+                    .write_all(&[0x20, 3, 0, 0, 0])
+                    .await
+                    .expect("the CONNACK");
+                socket
+            };
+            drop(accept().await);
+            let mut socket = accept().await;
+            let read = socket.read(&mut packet).await.expect("the DISCONNECT");
+            assert_eq!(
+                packet[..read].first(),
+                Some(&0xe0),
+                "a DISCONNECT ends the session"
+            );
+            let next =
+                tokio::time::timeout(Duration::from_millis(200), socket.read(&mut packet)).await;
+            assert!(next.is_err(), "the client closed first: {next:?}");
+        });
+
+        let reconnected = Arc::new(Notify::new());
+        let connected = broker(&url)
+            .reconnect(Reconnect::custom(StillRestoring(Arc::clone(&reconnected))))
+            .connect()
+            .await
+            .expect("the broker connects");
+        reconnected.notified().await;
         connected.shutdown().await.expect("the shutdown succeeds");
         server.await.expect("the server saw a clean end");
     }

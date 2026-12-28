@@ -17,7 +17,7 @@ use rumqttc::v5::{ConnectionError, Event, StateError};
 use tokio::sync::oneshot;
 
 use crate::broker::MqttBroker;
-use crate::conn::{Awaiting, Conn, Flow, PendingSub, fatal_reason};
+use crate::conn::{Awaiting, Conn, Flow, PendingSub, Phase, fatal_reason};
 use crate::error::MqttError;
 use crate::filter::Qos;
 
@@ -536,6 +536,7 @@ impl Recovery<'_> {
             Ok(event) => Ok(event),
             Err(err) => {
                 self.session = None;
+                self.conn.phase = Phase::Down;
                 if let Some(reason) = fatal_reason(&err) {
                     self.fatal = Some(reason.clone());
                     return Err(MqttError::Connect(Box::from(reason)));

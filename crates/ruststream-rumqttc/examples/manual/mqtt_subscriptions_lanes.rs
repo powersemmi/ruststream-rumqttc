@@ -129,6 +129,7 @@ mod tests {
     use std::error::Error;
     use std::time::Duration;
 
+    use futures::future::try_join_all;
     use ruststream::schemars::JsonSchema;
     use ruststream::testing::TestApp;
     use ruststream_rumqttc::PARTITION_KEY_HEADER;
@@ -258,24 +259,19 @@ mod tests {
     // order holds back the other two `acme` orders on its lane, and `globex` finishes beside it.
     #[tokio::test(start_paused = true)]
     async fn one_tenants_orders_finish_in_publish_order() -> Result<(), Box<dyn Error>> {
-        let mut publisher = None;
-        let tb = TestApp::with_state(timed(), |brokers| {
-            publisher = Some(brokers.broker::<MqttBroker>().publisher());
-        })
-        .await?;
-        let publisher = publisher.ok_or("the state builder ran")?;
-        for (id, tenant) in [(1, "acme"), (2, "globex"), (3, "acme"), (4, "acme")] {
+        let orders =
+            [(1, "acme"), (2, "globex"), (3, "acme"), (4, "acme")].map(|(id, tenant)| Timed {
+                id,
+                tenant: tenant.to_owned(),
+            });
+        let tb = TestApp::start(timed()).await?;
+        let broker = tb.broker::<MqttBroker>();
+        try_join_all(orders.iter().map(|order| {
             let mut key = HeaderMap::new();
-            key.insert(PARTITION_KEY_HEADER, tenant);
-            publisher
-                .message(&Timed {
-                    id,
-                    tenant: tenant.to_owned(),
-                })
-                .with_headers(key)
-                .publish()
-                .await?;
-        }
+            key.insert(PARTITION_KEY_HEADER, order.tenant.clone());
+            broker.message(order).with_headers(key).publish()
+        }))
+        .await?;
         tb.advance(Duration::from_millis(100)).await?;
 
         let finished: Vec<u64> = tb

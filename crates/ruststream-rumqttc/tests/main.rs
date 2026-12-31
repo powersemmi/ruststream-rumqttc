@@ -1,5 +1,8 @@
 //! The integration suite, one test binary: each file under `tests/` is a module of it.
 
+// The suite publishes through `Publisher::publish`, the trait method itself.
+#![allow(deprecated)]
+
 mod live_broker;
 mod relay;
 

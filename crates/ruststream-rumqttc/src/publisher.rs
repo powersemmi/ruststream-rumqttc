@@ -696,6 +696,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[allow(deprecated)] // The subject is `Publisher::publish`, the trait method itself.
     async fn a_publish_before_connect_reports_the_missing_connection() {
         let publisher = publisher();
         let msg = OutgoingMessage::new("devices/dev42/state", b"online".as_slice());

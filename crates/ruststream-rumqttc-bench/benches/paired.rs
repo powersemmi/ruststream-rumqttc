@@ -544,6 +544,7 @@ async fn publish_through_client(
 }
 
 /// Publishes the same bodies through this crate's own publisher, which is what a service does.
+#[allow(deprecated)] // The adapter loop publishes through `Publisher::publish`.
 async fn publish_through_crate(
     publisher: &MqttPublisher,
     topic: &str,
